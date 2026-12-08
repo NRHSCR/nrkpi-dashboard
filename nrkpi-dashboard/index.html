@@ -2312,6 +2312,7 @@ function buildJobsQuery(cursor) {
       nodes {
         id jobNumber title jobStatus
         client { id name }
+        property { address { street1 street2 city province postalCode country } }
         jobCosting { totalRevenue }
         visits(first: 5) {
           nodes { startAt endAt }
@@ -2630,6 +2631,14 @@ function renderProjServices(jobs, nextVisit) {
 }
 
 // ── Projected Drill-down (service or client) ──────────────────
+// ── Helper: format a job's property address into one line ────
+function fmtJobAddress(job) {
+  const a = job.property?.address;
+  if (!a) return '';
+  const parts = [a.street1, a.street2, a.city, a.province, a.postalCode].filter(Boolean);
+  return parts.join(', ');
+}
+
 function showProjDrilldown(type, key, color) {
   const dd = document.getElementById('proj-drilldown');
   if (!dd) return;
@@ -2643,51 +2652,143 @@ function showProjDrilldown(type, key, color) {
   projDrilldownKey  = key;
   projDrilldownType = type;
 
-  const jobs   = projPeriodJobs;
-  const nv     = job => job.visits?.nodes?.map(v => new Date(v.startAt)).filter(d => !isNaN(d)).sort((a,b)=>a-b)[0] ?? null;
-  const fmtDt  = d => d ? d.toLocaleDateString('en-US',{weekday:'short',month:'short',day:'numeric',year:'numeric'}) : '—';
-  const fmtTm  = d => d ? d.toLocaleTimeString('en-US',{hour:'numeric',minute:'2-digit',hour12:true}) : '';
+  const jobs  = projPeriodJobs;
+  const nv    = job => job.visits?.nodes?.map(v => new Date(v.startAt)).filter(d => !isNaN(d)).sort((a,b)=>a-b)[0] ?? null;
+  const fmtDt = d => d ? d.toLocaleDateString('en-US',{weekday:'short',month:'short',day:'numeric',year:'numeric'}) : '—';
 
   // Filter jobs matching the selected key
   let matchedJobs = [];
   if (type === 'service') {
-    // Match using canonicalService so "Christmas Lights" finds Ridgeline, Gables, etc.
     matchedJobs = jobs.filter(job => {
       const items = job.lineItems?.nodes ?? [];
       if (items.length > 0) return items.some(it => canonicalService(it.name) === key);
       return canonicalService(job.title) === key;
     });
   } else {
-    // client
     matchedJobs = jobs.filter(job => (job.client?.name ?? '—') === key);
   }
 
+  // ── For SERVICE drill-downs: group rows by CLIENT ──────────
+  // Each client gets one row even if they have multiple matching jobs.
+  // Columns: Client | Address | Job #(s) | Services | Next Date | Total $
+  if (type === 'service') {
+    // Build client map: clientId → { name, address, jobs[] }
+    const clientMap = {};
+    matchedJobs.forEach(job => {
+      const cid  = job.client?.id ?? job.client?.name ?? '—';
+      const name = job.client?.name ?? '—';
+      if (!clientMap[cid]) {
+        clientMap[cid] = { name, address: fmtJobAddress(job), jobs: [] };
+      }
+      const items = job.lineItems?.nodes ?? [];
+      const matchingItems = items.filter(it => canonicalService(it.name) === key);
+      const jobValue = matchingItems.length > 0
+        ? matchingItems.reduce((s,it) => s + (it.totalPrice ?? 0), 0)
+        : (job.jobCosting?.totalRevenue ?? 0);
+      // Collect the raw sub-item names for this job
+      const subNames = matchingItems.map(it => it.name?.trim()).filter(Boolean);
+      clientMap[cid].jobs.push({
+        jobNumber: job.jobNumber ?? '',
+        title:     job.title ?? '',
+        visitDate: nv(job),
+        value:     jobValue,
+        subNames
+      });
+      // Keep best address (first non-empty wins)
+      if (!clientMap[cid].address) clientMap[cid].address = fmtJobAddress(job);
+    });
+
+    // Sort clients by their earliest scheduled date
+    const clientRows = Object.values(clientMap).sort((a,b) => {
+      const da = a.jobs.map(j=>j.visitDate).filter(Boolean).sort((x,y)=>x-y)[0] ?? null;
+      const db = b.jobs.map(j=>j.visitDate).filter(Boolean).sort((x,y)=>x-y)[0] ?? null;
+      if (!da && !db) return 0; if (!da) return 1; if (!db) return -1;
+      return da - db;
+    });
+
+    const totalRev = clientRows.reduce((s,c) => s + c.jobs.reduce((ss,j)=>ss+j.value,0), 0);
+    const subtitle = `${clientRows.length} customer${clientRows.length!==1?'s':''} · ${matchedJobs.length} job${matchedJobs.length!==1?'s':''} · ${fmt$(totalRev)} projected`;
+
+    // Store for CSV export
+    window._projDrilldownRows = clientRows.map(c => ({
+      customer: c.name,
+      address:  c.address,
+      jobNums:  c.jobs.map(j=>j.jobNumber).filter(Boolean).join(' / '),
+      services: [...new Set(c.jobs.flatMap(j => j.subNames.length ? j.subNames : [key]))].join(', '),
+      nextDate: fmtDt(c.jobs.map(j=>j.visitDate).filter(Boolean).sort((a,b)=>a-b)[0] ?? null),
+      total:    c.jobs.reduce((s,j)=>s+j.value,0)
+    }));
+
+    dd.style.display = 'block';
+    dd.innerHTML = `
+      <div class="drilldown-card">
+        <div class="drilldown-header">
+          <div>
+            <div class="drilldown-title" style="color:${color}">🔧 ${key}</div>
+            <div style="font-size:.68rem;font-family:'DM Mono',monospace;color:var(--muted);margin-top:3px">${subtitle}</div>
+          </div>
+          <div style="display:flex;gap:8px;align-items:center">
+            <button class="btn-icon" style="font-size:.68rem;border-color:var(--accent);color:var(--accent)"
+              onclick="exportProjDrilldownCSV('${key.replace(/'/g,"\\'")}')">⬇ Export CSV</button>
+            <button class="drilldown-close" onclick="projDrilldownKey=null;projDrilldownType=null;document.getElementById('proj-drilldown').style.display='none'">✕ Close</button>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Customer</th>
+                <th>Address</th>
+                <th>Job #(s)</th>
+                <th>Services</th>
+                <th>Next Date</th>
+                <th style="text-align:right">Total</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${clientRows.length === 0
+                ? `<tr><td colspan="6"><div class="state-msg" style="padding:12px">No jobs found</div></td></tr>`
+                : clientRows.map(c => {
+                    const sortedDates = c.jobs.map(j=>j.visitDate).filter(Boolean).sort((a,b)=>a-b);
+                    const nextDate = sortedDates[0] ?? null;
+                    const jobNums  = c.jobs.map(j=>j.jobNumber).filter(Boolean).join(', ');
+                    const subNames = [...new Set(c.jobs.flatMap(j => j.subNames))];
+                    const svcLabel = subNames.length ? subNames.join(', ') : key;
+                    const rowTotal = c.jobs.reduce((s,j)=>s+j.value,0);
+                    return `<tr>
+                      <td class="name-cell" style="font-weight:700">${c.name}</td>
+                      <td style="font-size:.72rem;color:var(--muted)">${c.address || '—'}</td>
+                      <td style="font-family:'DM Mono',monospace;font-size:.72rem">${jobNums || '—'}</td>
+                      <td style="font-size:.72rem;color:var(--muted);font-style:italic">${svcLabel}</td>
+                      <td style="font-family:'DM Mono',monospace;font-size:.72rem">${fmtDt(nextDate)}</td>
+                      <td style="text-align:right;font-family:'DM Mono',monospace;color:var(--accent);font-weight:700">${fmt$(rowTotal)}</td>
+                    </tr>`;
+                  }).join('')
+              }
+            </tbody>
+          </table>
+        </div>
+      </div>`;
+
+    setTimeout(() => dd.scrollIntoView({behavior:'smooth',block:'nearest'}), 60);
+    return;
+  }
+
+  // ── CLIENT drill-down (unchanged behaviour) ────────────────
   matchedJobs = matchedJobs.sort((a,b) => {
     const da = nv(a), db = nv(b);
     if (!da && !db) return 0; if (!da) return 1; if (!db) return -1;
     return da - db;
   });
-
-  // For service drills: sum only the matching canonical line item prices
-  const totalRev = type === 'service'
-    ? matchedJobs.reduce((s,j) => {
-        const matchItems = (j.lineItems?.nodes ?? []).filter(it => canonicalService(it.name) === key);
-        return s + (matchItems.length > 0
-          ? matchItems.reduce((ss,it) => ss + (it.totalPrice ?? 0), 0)
-          : (j.jobCosting?.totalRevenue ?? 0));
-      }, 0)
-    : matchedJobs.reduce((s,j) => s + (j.jobCosting?.totalRevenue??0), 0);
-  const icon     = type === 'service' ? '🔧' : '👤';
-  const subtitle = type === 'service'
-    ? `${matchedJobs.length} job${matchedJobs.length!==1?'s':''} booked · ${fmt$(totalRev)} projected`
-    : `${matchedJobs.length} upcoming job${matchedJobs.length!==1?'s':''} · ${fmt$(totalRev)} projected`;
+  const totalRev = matchedJobs.reduce((s,j) => s + (j.jobCosting?.totalRevenue??0), 0);
+  const subtitle = `${matchedJobs.length} upcoming job${matchedJobs.length!==1?'s':''} · ${fmt$(totalRev)} projected`;
 
   dd.style.display = 'block';
   dd.innerHTML = `
     <div class="drilldown-card">
       <div class="drilldown-header">
         <div>
-          <div class="drilldown-title" style="color:${color}">${icon} ${key}</div>
+          <div class="drilldown-title" style="color:${color}">👤 ${key}</div>
           <div style="font-size:.68rem;font-family:'DM Mono',monospace;color:var(--muted);margin-top:3px">${subtitle}</div>
         </div>
         <button class="drilldown-close" onclick="projDrilldownKey=null;projDrilldownType=null;document.getElementById('proj-drilldown').style.display='none'">✕ Close</button>
@@ -2696,11 +2797,11 @@ function showProjDrilldown(type, key, color) {
         <table>
           <thead>
             <tr>
-              <th>${type === 'service' ? 'Client' : 'Job Title'}</th>
-              ${type === 'service' ? '<th>Job Title</th>' : '<th>Services</th>'}
+              <th>Job Title</th>
+              <th>Services</th>
+              <th>Address</th>
               <th>Scheduled Date</th>
-              <th style="text-align:right">Qty</th>
-              <th style="text-align:right">${type === 'service' ? 'Line Item $' : 'Job Value'}</th>
+              <th style="text-align:right">Job Value</th>
             </tr>
           </thead>
           <tbody>
@@ -2709,40 +2810,16 @@ function showProjDrilldown(type, key, color) {
               : matchedJobs.map(job => {
                   const visitDate = nv(job);
                   const items = job.lineItems?.nodes ?? [];
-                  const clientName = job.client?.name ?? '—';
-
-                  if (type === 'service') {
-                    // Match items by canonical name so "Christmas Lights" finds Ridgeline, Gables, etc.
-                    const matchingItems = items.filter(it => canonicalService(it.name) === key);
-                    const linePrice = matchingItems.reduce((s,it) => s + (it.totalPrice ?? 0), 0);
-                    const lineQty   = matchingItems.reduce((s,it) => s + (it.quantity ?? 1), 0);
-                    const displayPrice = matchingItems.length > 0 ? linePrice : (job.jobCosting?.totalRevenue ?? 0);
-                    const displayQty   = matchingItems.length > 0 ? lineQty : 1;
-                    // Show sub-items (e.g. "Ridgeline, Gables, Trees") as a second line
-                    const subItems = matchingItems.map(it => it.name?.trim()).filter(Boolean).join(', ');
-                    return `<tr>
-                      <td class="name-cell">${clientName}</td>
-                      <td style="font-size:.78rem;color:var(--muted)">
-                        <div>${job.title ?? '—'}<span style="font-size:.65rem;font-family:'DM Mono',monospace;color:var(--muted);margin-left:6px">#${job.jobNumber??''}</span></div>
-                        ${subItems ? `<div style="font-size:.65rem;color:var(--muted);margin-top:2px;font-style:italic">${subItems}</div>` : ''}
-                      </td>
-                      <td style="font-family:'DM Mono',monospace;font-size:.72rem">${fmtDt(visitDate)}</td>
-                      <td style="text-align:right;font-family:'DM Mono',monospace;font-size:.78rem;color:var(--muted)">${displayQty % 1 === 0 ? displayQty : displayQty.toFixed(2)}</td>
-                      <td style="text-align:right;font-family:'DM Mono',monospace;color:var(--accent);font-weight:700">${fmt$(displayPrice)}</td>
-                    </tr>`;
-                  } else {
-                    // Client drill-down: show canonical service names (deduplicated)
-                    const serviceLabel = items.length > 0
-                      ? [...new Set(items.map(it => canonicalService(it.name)).filter(Boolean))].join(', ')
-                      : canonicalService(job.title) || 'General Service';
-                    return `<tr>
-                      <td class="name-cell">${job.title ?? '—'}<span style="font-size:.65rem;font-family:'DM Mono',monospace;color:var(--muted);margin-left:6px">#${job.jobNumber??''}</span></td>
-                      <td style="font-size:.78rem">${serviceLabel}</td>
-                      <td style="font-family:'DM Mono',monospace;font-size:.72rem">${fmtDt(visitDate)}</td>
-                      <td style="text-align:right;font-family:'DM Mono',monospace;font-size:.78rem;color:var(--muted)">—</td>
-                      <td style="text-align:right;font-family:'DM Mono',monospace;color:var(--accent);font-weight:700">${fmt$(job.jobCosting?.totalRevenue??0)}</td>
-                    </tr>`;
-                  }
+                  const serviceLabel = items.length > 0
+                    ? [...new Set(items.map(it => canonicalService(it.name)).filter(Boolean))].join(', ')
+                    : canonicalService(job.title) || 'General Service';
+                  return `<tr>
+                    <td class="name-cell">${job.title ?? '—'}<span style="font-size:.65rem;font-family:'DM Mono',monospace;color:var(--muted);margin-left:6px">#${job.jobNumber??''}</span></td>
+                    <td style="font-size:.78rem">${serviceLabel}</td>
+                    <td style="font-size:.72rem;color:var(--muted)">${fmtJobAddress(job) || '—'}</td>
+                    <td style="font-family:'DM Mono',monospace;font-size:.72rem">${fmtDt(visitDate)}</td>
+                    <td style="text-align:right;font-family:'DM Mono',monospace;color:var(--accent);font-weight:700">${fmt$(job.jobCosting?.totalRevenue??0)}</td>
+                  </tr>`;
                 }).join('')
             }
           </tbody>
@@ -2751,6 +2828,41 @@ function showProjDrilldown(type, key, color) {
     </div>`;
 
   setTimeout(() => dd.scrollIntoView({behavior:'smooth',block:'nearest'}), 60);
+}
+
+// ── Export projected drill-down to CSV ────────────────────────
+function exportProjDrilldownCSV(serviceKey) {
+  const rows = window._projDrilldownRows ?? [];
+  if (!rows.length) return;
+
+  const escCsv = v => {
+    const s = String(v ?? '');
+    return s.includes(',') || s.includes('"') || s.includes('\n') ? `"${s.replace(/"/g,'""')}"` : s;
+  };
+
+  const header = ['Customer','Address','Job #(s)','Services','Next Date','Total'];
+  const lines  = [
+    header.join(','),
+    ...rows.map(r => [
+      escCsv(r.customer),
+      escCsv(r.address),
+      escCsv(r.jobNums),
+      escCsv(r.services),
+      escCsv(r.nextDate),
+      escCsv(r.total.toFixed(2))
+    ].join(','))
+  ];
+
+  const blob = new Blob([lines.join('\r\n')], { type: 'text/csv' });
+  const url  = URL.createObjectURL(blob);
+  const a    = Object.assign(document.createElement('a'), {
+    href: url,
+    download: `${serviceKey.replace(/\s+/g,'-')}-projected.csv`
+  });
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
 }
 
 function renderProjTable(jobs, nextVisit, jobValue) {

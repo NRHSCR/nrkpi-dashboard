@@ -1822,10 +1822,12 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 // ── Fetch ─────────────────────────────────────────────────────
 // Per-period cache: revisiting a date range you've already loaded is instant.
 // "↻ Refresh" passes force=true to bypass it.
+let fetchSeq = 0;                        // bumps on every fetchData(); lets an old run notice it was superseded
 const periodCache = new Map();           // key → { inv, ts, at }
 const PERIOD_CACHE_MS = 10 * 60 * 1000;  // reuse for 10 minutes
 
 async function fetchData(force = false) {
+  const seq = ++fetchSeq;
   setStatus('loading','FETCHING…');
   const btn = document.getElementById('connect-btn');
   if (btn) btn.disabled = true;
@@ -1860,6 +1862,7 @@ async function fetchData(force = false) {
       setStatus('loading', 'CONNECTING…');
       const acctRes = await gqlFetch(buildAccountQuery());
       accountName = acctRes.data?.account?.name ?? '';
+      if (seq !== fetchSeq) return;
       await sleep(throttleWait(acctRes));
 
       // ── Fetch invoices (paginated) ────────────────────────────
@@ -1872,6 +1875,7 @@ async function fetchData(force = false) {
         setStatus('loading', `FETCHING INVOICES… (${allInvNodes.length}${invTotal ? ' of '+invTotal : ''})`);
         const invRes = await gqlFetch(buildInvoiceQuery(s, e, invCursor));
         if (invRes.errors) throw new Error(invRes.errors.map(x=>x.message).join(' | '));
+        if (seq !== fetchSeq) return;
         lastRes = invRes;
 
         const invData = invRes.data?.invoices;
@@ -1898,6 +1902,7 @@ async function fetchData(force = false) {
         setStatus('loading', `FETCHING TIMESHEETS… (${allTsNodes.length}${tsTotalCount ? ' of '+tsTotalCount : ''})`);
         const tsRes = await gqlFetch(buildTimesheetQuery(s, e, tsCursor));
         if (tsRes.errors) throw new Error(tsRes.errors.map(x=>x.message).join(' | '));
+        if (seq !== fetchSeq) return;
 
         const tsData    = tsRes.data?.timeSheetEntries;
         tsTotalCount    = tsData?.totalCount ?? 0;
@@ -1978,8 +1983,37 @@ async function fetchData(force = false) {
   }
 }
 
-async function gqlFetch(query, retries = 5) {
+// ── Jobber request layer ──────────────────────────────────────
+// 1) Every request goes through ONE queue, so loading a second tab (or clicking a
+//    new date range) while a load is still running can't fire a parallel burst that
+//    drains Jobber's shared rate-limit bucket.
+// 2) A throttle on any request sets a shared cool-down that all queued requests honour.
+// 3) Retries are patient (up to ~3 minutes) with a live countdown, and the final
+//    error says exactly what Jobber reported.
+let gqlChain = Promise.resolve();
+let throttleUntil = 0;
+let lastThrottleInfo = '';
+
+function gqlFetch(query) {
+  const p = gqlChain.then(() => gqlFetchRaw(query));
+  gqlChain = p.catch(() => {});
+  return p;
+}
+
+async function throttleCountdown(ms, label) {
+  throttleUntil = Math.max(throttleUntil, Date.now() + ms);
+  for (;;) {
+    const left = throttleUntil - Date.now();
+    if (left <= 0) break;
+    setStatus('loading', `${label} — RETRYING IN ${Math.ceil(left / 1000)}s…`);
+    await sleep(Math.min(1000, left));
+  }
+}
+
+async function gqlFetchRaw(query, retries = 8) {
   for (let attempt = 1; attempt <= retries; attempt++) {
+    if (throttleUntil > Date.now()) await throttleCountdown(0, 'WAITING FOR JOBBER LIMIT');
+
     const res = await fetch(JOBBER_URL, {
       method: 'POST',
       headers: {
@@ -1997,38 +2031,44 @@ async function gqlFetch(query, retries = 5) {
       throw new Error('Session expired. Please reconnect to Jobber.');
     }
 
-    // Throttled — wait and retry with aggressive backoff
+    let throttled = false, hintMs = 0;
+
     if (res.status === 429) {
-      if (attempt === retries) throw new Error('Still throttled after retries. Please wait 2 minutes and try again.');
-      const retryAfter = parseInt(res.headers.get('Retry-After') || '0');
-      const waitSec = Math.min(30, retryAfter || attempt * 3); // 3s, 6s, 9s…
-      setStatus('loading', `THROTTLED — RETRYING IN ${waitSec}s…`);
-      await sleep(waitSec * 1000);
-      continue;
-    }
+      throttled = true;
+      hintMs = (parseInt(res.headers.get('Retry-After') || '0') || 0) * 1000;
+      lastThrottleInfo = 'HTTP 429 from Jobber';
+    } else {
+      if (!res.ok) throw new Error(`HTTP ${res.status}: ${res.statusText}`);
+      const json = await res.json();
 
-    if (!res.ok) throw new Error(`HTTP ${res.status}: ${res.statusText}`);
-    const json = await res.json();
-
-    // Jobber also returns throttle errors in the errors array (HTTP 200).
-    // The response says exactly how many points we're short and how fast the
-    // bucket refills, so wait just that long instead of a fixed 30–90 seconds.
-    if (json.errors?.some(e => e.message?.toLowerCase().includes('throttl'))) {
-      if (attempt === retries) throw new Error('Still throttled after retries. Please wait 2 minutes and try again.');
-      const c = json.extensions?.cost;
-      const t = c?.throttleStatus;
-      let waitMs = attempt * 3000;
-      if (c && t) {
-        const short = (c.requestedQueryCost ?? 0) - (t.currentlyAvailable ?? 0);
-        if (short > 0) waitMs = Math.ceil(short / (t.restoreRate || 500) * 1000) + 500;
+      // Jobber returns throttle errors in the errors array with HTTP 200
+      if (json.errors?.some(e => e.message?.toLowerCase().includes('throttl'))) {
+        throttled = true;
+        const c = json.extensions?.cost;
+        const t = c?.throttleStatus;
+        if (c && t) {
+          const need = c.requestedQueryCost ?? 0, have = t.currentlyAvailable ?? 0, rate = t.restoreRate || 500;
+          lastThrottleInfo = `this request costs ${need} points, ${Math.round(have)} available, refills ${rate}/sec, bucket size ${t.maximumAvailable ?? '?'}`;
+          // A request bigger than the whole bucket can never succeed — don't keep retrying it
+          if (t.maximumAvailable && need > t.maximumAvailable) {
+            throw new Error(`This request is larger than Jobber allows in one go (${lastThrottleInfo}).`);
+          }
+          if (need > have) hintMs = Math.ceil((need - have) / rate * 1000 * 1.25) + 1000;
+        } else {
+          lastThrottleInfo = 'Jobber did not say how long to wait';
+        }
+      } else {
+        return json;
       }
-      waitMs = Math.min(waitMs, 30000);
-      setStatus('loading', `THROTTLED — RETRYING IN ${Math.ceil(waitMs/1000)}s…`);
-      await sleep(waitMs);
-      continue;
     }
 
-    return json;
+    if (throttled) {
+      if (attempt === retries) {
+        throw new Error(`Still throttled after ${retries} tries (${lastThrottleInfo}). Jobber's limit is shared by everyone using the dashboard and any other app connected to your Jobber account. Wait a couple of minutes, then press ↻ Refresh.`);
+      }
+      const waitMs = Math.min(60000, Math.max(hintMs, attempt * 4000));  // 4s, 8s, 12s… or Jobber's own estimate
+      await throttleCountdown(waitMs, 'THROTTLED');
+    }
   }
 }
 

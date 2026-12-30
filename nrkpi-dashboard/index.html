@@ -359,7 +359,7 @@ td.name-cell { font-family: 'Sora', sans-serif; font-weight: 600; font-size: .8r
   <div class="logo"><div class="logo-dot"></div><span id="header-company-name">Dashboard</span></div>
   <div class="header-right">
     <span class="account-name" id="account-label"></span>
-    <button class="btn-icon" id="refresh-btn" style="display:none" onclick="fetchData()">↻ Refresh</button>
+    <button class="btn-icon" id="refresh-btn" style="display:none" onclick="projectedLoaded=false;jrCache.clear();fetchData(true)">↻ Refresh</button>
     <button class="btn-icon" id="logout-btn" style="display:none" onclick="logout()">Sign out</button>
     <button class="btn-icon" id="qbo-btn" onclick="startQBOAuth()" style="display:none;border-color:rgba(44,160,44,.5);color:#2ca02c">
       <span id="qbo-btn-text">+ Connect QuickBooks</span>
@@ -404,6 +404,8 @@ td.name-cell { font-family: 'Sora', sans-serif; font-weight: 600; font-size: .8r
     <button class="view-tab active" id="tab-revenue" onclick="switchView('revenue')">📊 Revenue</button>
     <button class="view-tab" id="tab-techs" onclick="switchView('techs')">👷 Technicians</button>
     <button class="view-tab" id="tab-invoices" onclick="switchView('invoices')">📄 Invoices</button>
+    <button class="view-tab" id="tab-jobrev" onclick="switchView('jobrev')">🧾 Job Revenue</button>
+    <button class="view-tab" id="tab-outlook" onclick="switchView('outlook')">🎯 Year Outlook</button>
     <button class="view-tab" id="tab-projected" onclick="switchView('projected')">📅 Projected</button>
     <button class="view-tab" id="tab-leads" onclick="switchView('leads')">📍 Lead Source</button>
     <button class="view-tab" id="tab-services" onclick="switchView('services')">🔧 Services</button>
@@ -579,6 +581,111 @@ td.name-cell { font-family: 'Sora', sans-serif; font-weight: 600; font-size: .8r
     </div>
   </div>
   <!-- ── PROJECTED VIEW ── -->
+  <div id="view-jobrev" style="display:none">
+    <div class="kpi-grid" style="margin-bottom:var(--gap)">
+      <div class="kpi-card green fade-in">
+        <div class="kpi-label">Invoiced (final)</div>
+        <div class="kpi-value" id="jr-kpi-total">—</div>
+        <div class="kpi-sub" id="jr-kpi-total-sub">after discounts</div>
+      </div>
+      <div class="kpi-card red fade-in" style="animation-delay:.05s">
+        <div class="kpi-label">Discounts Given</div>
+        <div class="kpi-value" id="jr-kpi-disc">—</div>
+        <div class="kpi-sub" id="jr-kpi-disc-sub">on invoices in period</div>
+      </div>
+      <div class="kpi-card blue fade-in" style="animation-delay:.1s">
+        <div class="kpi-label">Jobs Invoiced</div>
+        <div class="kpi-value" id="jr-kpi-jobs">—</div>
+        <div class="kpi-sub" id="jr-kpi-jobs-sub">—</div>
+      </div>
+      <div class="kpi-card purple fade-in" style="animation-delay:.15s">
+        <div class="kpi-label">Avg per Job</div>
+        <div class="kpi-value" id="jr-kpi-avg">—</div>
+        <div class="kpi-sub">final invoiced amount</div>
+      </div>
+    </div>
+
+    <div class="card fade-in" style="animation-delay:.2s">
+      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;flex-wrap:wrap;gap:8px">
+        <div class="card-title" style="margin-bottom:0">Revenue by Job
+          <span style="color:var(--muted);font-size:.62rem;font-weight:400;font-family:'DM Mono',monospace">↓ click a row to see the invoice line items</span></div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+          <input id="jr-search" type="search" placeholder="Search customer / job #…" oninput="renderJobRevenue()"
+            style="padding:6px 10px;border:1px solid var(--border);border-radius:6px;font-size:.75rem;background:var(--surface,#fff);color:var(--text)">
+          <select id="jr-sort" onchange="renderJobRevenue()"
+            style="padding:6px 8px;border:1px solid var(--border);border-radius:6px;font-size:.75rem;background:var(--surface,#fff);color:var(--text)">
+            <option value="total">Sort: highest total</option>
+            <option value="customer">Sort: customer A–Z</option>
+            <option value="date">Sort: issue date</option>
+            <option value="disc">Sort: biggest discount</option>
+          </select>
+          <label style="font-size:.72rem;color:var(--muted);display:flex;align-items:center;gap:4px;cursor:pointer">
+            <input type="checkbox" id="jr-drafts" onchange="renderJobRevenue()"> include drafts</label>
+          <button class="btn-sm" onclick="exportJobRevenueCSV('jobs')">⬇ Jobs CSV</button>
+          <button class="btn-sm" onclick="exportJobRevenueCSV('items')">⬇ Line items CSV</button>
+        </div>
+      </div>
+      <div id="jr-note" style="font-size:.7rem;font-family:'DM Mono',monospace;color:var(--muted);margin:6px 0 12px"></div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Customer</th><th>Job #</th><th>Job</th><th>Invoice #</th><th>Issued</th>
+              <th style="text-align:right">Subtotal</th>
+              <th style="text-align:right">Discount</th>
+              <th style="text-align:right">Tax / other</th>
+              <th style="text-align:right">Final total</th>
+            </tr>
+          </thead>
+          <tbody id="jr-tbody"><tr><td colspan="9" class="state-msg">Open this tab to load invoices…</td></tr></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <div id="view-outlook" style="display:none">
+    <div class="kpi-grid" style="margin-bottom:var(--gap)">
+      <div class="kpi-card green fade-in">
+        <div class="kpi-label">Invoiced So Far</div>
+        <div class="kpi-value" id="ol-kpi-inv">—</div>
+        <div class="kpi-sub">issued invoices, final amounts</div>
+      </div>
+      <div class="kpi-card yellow fade-in" style="animation-delay:.05s">
+        <div class="kpi-label">Done, Not Invoiced</div>
+        <div class="kpi-value" id="ol-kpi-unb">—</div>
+        <div class="kpi-sub" id="ol-kpi-unb-sub">completed jobs with no invoice</div>
+      </div>
+      <div class="kpi-card blue fade-in" style="animation-delay:.1s">
+        <div class="kpi-label">Scheduled Ahead</div>
+        <div class="kpi-value" id="ol-kpi-sch">—</div>
+        <div class="kpi-sub" id="ol-kpi-sch-sub">job value not yet invoiced</div>
+      </div>
+      <div class="kpi-card purple fade-in" style="animation-delay:.15s">
+        <div class="kpi-label">Full-Year Outlook</div>
+        <div class="kpi-value" id="ol-kpi-tot">—</div>
+        <div class="kpi-sub" id="ol-kpi-tot-sub">invoiced + unbilled + scheduled</div>
+      </div>
+    </div>
+
+    <div class="card fade-in" style="animation-delay:.2s">
+      <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;margin-bottom:8px">
+        <div class="card-title" style="margin-bottom:0">Year Outlook by Month</div>
+        <div style="display:flex;gap:8px;align-items:center">
+          <button class="btn-sm" onclick="outlookShift(-1)">◀</button>
+          <b id="ol-year" style="font-family:'DM Mono',monospace">—</b>
+          <button class="btn-sm" onclick="outlookShift(1)">▶</button>
+        </div>
+      </div>
+      <div style="display:flex;gap:16px;flex-wrap:wrap;font-size:.7rem;font-family:'DM Mono',monospace;margin-bottom:6px">
+        <span><span style="display:inline-block;width:10px;height:10px;border-radius:2px;background:var(--accent)"></span> Invoiced (actual)</span>
+        <span><span style="display:inline-block;width:10px;height:10px;border-radius:2px;background:#B98900"></span> Done, not invoiced</span>
+        <span><span style="display:inline-block;width:10px;height:10px;border-radius:2px;background:#0070C0"></span> Scheduled (not yet invoiced)</span>
+      </div>
+      <div id="ol-notes" style="font-size:.7rem;font-family:'DM Mono',monospace;color:var(--muted);margin:6px 0 12px"></div>
+      <div id="ol-body"><div class="state-msg">Open this tab to load…</div></div>
+    </div>
+  </div>
+
   <div id="view-projected" style="display:none">
 
     <div class="kpi-grid">
@@ -1256,6 +1363,7 @@ let cacNewClients = []; // new clients in current period
 let projDrilldownKey  = null; // current drilldown key (service name or client name)
 let projDrilldownType = null; // 'service' or 'client'
 let projPeriodJobs    = [];   // cached period jobs for drilldown
+let projRange         = null; // {start, end} of the period currently shown on the Projected tab
 
 // QBO state
 let QBO_ACCESS_TOKEN = '';
@@ -1575,24 +1683,24 @@ function startExpiryTimer(expiresAt) {
 }
 
 function setMode(m) {
-  periodMode = m; periodOffset = 0; projectedLoaded = false;
+  periodMode = m; periodOffset = 0;
   document.getElementById('mode-week').classList.toggle('active', m==='week');
   document.getElementById('mode-month').classList.toggle('active', m==='month');
   document.getElementById('mode-year').classList.toggle('active', m==='year');
   fetchData();
 }
 
-function shiftPeriod(d) { periodOffset += d; projectedLoaded = false; fetchData(); }
+function shiftPeriod(d) { periodOffset += d; fetchData(); }
 
 function switchView(v) {
   currentView = v;
-  ['revenue','techs','invoices','projected','leads','services','profitability','clients','cashflow','capacity','trends','dormant','cac'].forEach(name => {
+  ['revenue','techs','invoices','jobrev','outlook','projected','leads','services','profitability','clients','cashflow','capacity','trends','dormant','cac'].forEach(name => {
     document.getElementById('view-'+name).style.display = name===v ? 'block' : 'none';
     document.getElementById('tab-'+name).classList.toggle('active', name===v);
   });
   const titles = {
     revenue:'Revenue Overview', techs:'Technician Productivity',
-    invoices:'Invoice Detail', projected:'Projected Income',
+    invoices:'Invoice Detail', jobrev:'Job Revenue (Invoiced)', outlook:'Year Outlook — Actual + Scheduled', projected:'Projected Income',
     leads:'Lead Source Analysis', services:'Revenue by Service',
     profitability:'Job Profitability', clients:'Client Intelligence',
     cashflow:'Cash Flow & AR Aging', capacity:'Capacity Planning',
@@ -1600,7 +1708,12 @@ function switchView(v) {
   };
   document.getElementById('view-title').textContent = titles[v];
   if (v === 'techs' && allTimesheets.length >= 0) renderTechs();
-  if (v === 'projected' && !projectedLoaded) fetchProjected();
+  if (v === 'projected') {
+    if (!projectedLoaded) fetchProjected();
+    else { const r = getPeriodRange(periodMode, periodOffset); renderProjected(r.start, r.end); }
+  }
+  if (v === 'jobrev') loadJobRevenue();
+  if (v === 'outlook') loadOutlook();
   if (v === 'leads') renderLeadSource();
   if (v === 'services') renderServices();
   if (v === 'profitability') renderProfitability();
@@ -1690,20 +1803,29 @@ function buildTimesheetQuery(startDate, endDate, cursor) {
   }`;
 }
 
-// Calculate wait time from Jobber throttle extensions
-function throttleWait(json, minMs = 1500) {
-  const t = json?.extensions?.cost?.throttleStatus;
-  if (!t) return minMs;
-  const { currentlyAvailable, restoreRate, requestedQueryCost } = t;
-  const needed = requestedQueryCost ?? 0;
-  if (currentlyAvailable >= needed * 2) return minMs;
-  return Math.max(minMs, Math.ceil((needed * 2 - currentlyAvailable) / restoreRate * 1000));
+// Adaptive wait based on Jobber's cost info (extensions.cost on every response).
+// Jobber gives a large point bucket that refills continuously, so we only pause
+// when the bucket can't cover another query of the same size — otherwise 0ms.
+function throttleWait(json, fallbackMs = 250) {
+  const c = json?.extensions?.cost;
+  const t = c?.throttleStatus;
+  if (!c || !t) return fallbackMs;
+  const needed = (c.requestedQueryCost ?? c.actualQueryCost ?? 0) * 1.1;   // 10% safety margin
+  const avail  = t.currentlyAvailable ?? 0;
+  if (avail >= needed) return 0;
+  const rate = t.restoreRate || 500;
+  return Math.min(30000, Math.ceil((needed - avail) / rate * 1000) + 100);
 }
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 // ── Fetch ─────────────────────────────────────────────────────
-async function fetchData() {
+// Per-period cache: revisiting a date range you've already loaded is instant.
+// "↻ Refresh" passes force=true to bypass it.
+const periodCache = new Map();           // key → { inv, ts, at }
+const PERIOD_CACHE_MS = 10 * 60 * 1000;  // reuse for 10 minutes
+
+async function fetchData(force = false) {
   setStatus('loading','FETCHING…');
   const btn = document.getElementById('connect-btn');
   if (btn) btn.disabled = true;
@@ -1726,62 +1848,72 @@ async function fetchData() {
   });
 
   try {
-    // ── Account name (lightweight, once) ────────────────────────
-    setStatus('loading', 'CONNECTING…');
-    const acctRes = await gqlFetch(buildAccountQuery());
-    const accountName = acctRes.data?.account?.name ?? '';
-    await sleep(throttleWait(acctRes, 1200));
+    const cacheKey = `${periodMode}|${s}|${e}`;
+    const cached   = periodCache.get(cacheKey);
+    let allInvNodes, allTsNodes, accountName;
 
-    // ── Fetch invoices (paginated) ──────────────────────────────
-    let allInvNodes = [];
-    let invCursor   = null;
-    let invTotal    = 0;
+    if (!force && cached && Date.now() - cached.at < PERIOD_CACHE_MS) {
+      // ── Instant: reuse this period's data ─────────────────────
+      allInvNodes = cached.inv; allTsNodes = cached.ts; accountName = cached.account;
+    } else {
+      // ── Account name (lightweight, once) ──────────────────────
+      setStatus('loading', 'CONNECTING…');
+      const acctRes = await gqlFetch(buildAccountQuery());
+      accountName = acctRes.data?.account?.name ?? '';
+      await sleep(throttleWait(acctRes));
 
-    do {
-      setStatus('loading', `FETCHING INVOICES… (${allInvNodes.length}${invTotal ? ' of '+invTotal : ''})`);
-      const invRes = await gqlFetch(buildInvoiceQuery(s, e, invCursor));
-      if (invRes.errors) throw new Error(invRes.errors.map(x=>x.message).join(' | '));
+      // ── Fetch invoices (paginated) ────────────────────────────
+      allInvNodes = [];
+      let invCursor = null;
+      let invTotal  = 0;
+      let lastRes   = acctRes;
 
-      const invData = invRes.data?.invoices;
-      invTotal      = invData?.totalCount ?? 0;
-      allInvNodes   = allInvNodes.concat(invData?.nodes ?? []);
+      do {
+        setStatus('loading', `FETCHING INVOICES… (${allInvNodes.length}${invTotal ? ' of '+invTotal : ''})`);
+        const invRes = await gqlFetch(buildInvoiceQuery(s, e, invCursor));
+        if (invRes.errors) throw new Error(invRes.errors.map(x=>x.message).join(' | '));
+        lastRes = invRes;
 
-      const invPage = invData?.pageInfo;
-      if (invPage?.hasNextPage) {
-        invCursor = invPage.endCursor;
-        await sleep(throttleWait(invRes, 1500));
-      } else {
-        invCursor = null;
-      }
-    } while (invCursor);
+        const invData = invRes.data?.invoices;
+        invTotal      = invData?.totalCount ?? 0;
+        allInvNodes   = allInvNodes.concat(invData?.nodes ?? []);
 
-    // Pause after invoice burst before hitting timesheets
-    const betweenWait = periodMode === 'year' ? 5000 : 4000;
-    setStatus('loading', `WAITING ${(betweenWait/1000).toFixed(0)}s…`);
-    await sleep(betweenWait);
+        const invPage = invData?.pageInfo;
+        if (invPage?.hasNextPage) {
+          invCursor = invPage.endCursor;
+          await sleep(throttleWait(invRes));   // 0ms unless the bucket is actually low
+        } else {
+          invCursor = null;
+        }
+      } while (invCursor);
 
-    // ── Fetch timesheets (paginated) ────────────────────────────
-    let allTsNodes   = [];
-    let tsCursor     = null;
-    let tsTotalCount = 0;
+      // ── Fetch timesheets (paginated) ──────────────────────────
+      // Only pauses if Jobber's cost info says the bucket is low.
+      await sleep(throttleWait(lastRes));
+      allTsNodes = [];
+      let tsCursor     = null;
+      let tsTotalCount = 0;
 
-    do {
-      setStatus('loading', `FETCHING TIMESHEETS… (${allTsNodes.length}${tsTotalCount ? ' of '+tsTotalCount : ''})`);
-      const tsRes = await gqlFetch(buildTimesheetQuery(s, e, tsCursor));
-      if (tsRes.errors) throw new Error(tsRes.errors.map(x=>x.message).join(' | '));
+      do {
+        setStatus('loading', `FETCHING TIMESHEETS… (${allTsNodes.length}${tsTotalCount ? ' of '+tsTotalCount : ''})`);
+        const tsRes = await gqlFetch(buildTimesheetQuery(s, e, tsCursor));
+        if (tsRes.errors) throw new Error(tsRes.errors.map(x=>x.message).join(' | '));
 
-      const tsData    = tsRes.data?.timeSheetEntries;
-      tsTotalCount    = tsData?.totalCount ?? 0;
-      allTsNodes      = allTsNodes.concat(tsData?.nodes ?? []);
+        const tsData    = tsRes.data?.timeSheetEntries;
+        tsTotalCount    = tsData?.totalCount ?? 0;
+        allTsNodes      = allTsNodes.concat(tsData?.nodes ?? []);
 
-      const tsPage    = tsData?.pageInfo;
-      if (tsPage?.hasNextPage) {
-        tsCursor = tsPage.endCursor;
-        await sleep(throttleWait(tsRes, 1500));
-      } else {
-        tsCursor = null;
-      }
-    } while (tsCursor);
+        const tsPage    = tsData?.pageInfo;
+        if (tsPage?.hasNextPage) {
+          tsCursor = tsPage.endCursor;
+          await sleep(throttleWait(tsRes));
+        } else {
+          tsCursor = null;
+        }
+      } while (tsCursor);
+
+      periodCache.set(cacheKey, { inv: allInvNodes, ts: allTsNodes, account: accountName, at: Date.now() });
+    }
 
     allInvoices   = allInvNodes;
     allTimesheets = allTsNodes;
@@ -1828,10 +1960,12 @@ async function fetchData() {
         renderProjected(start, end);
       } else {
         // Give the rate limiter a breather before firing the 3rd query
-        setTimeout(() => fetchProjected(), 2000);
+        fetchProjected();
       }
     }
 
+    if (currentView === 'jobrev') loadJobRevenue();
+    if (currentView === 'outlook') loadOutlook();
     setStatus('ok','LIVE');
   } catch(err) {
     setStatus('error','ERROR');
@@ -1844,7 +1978,7 @@ async function fetchData() {
   }
 }
 
-async function gqlFetch(query, retries = 3) {
+async function gqlFetch(query, retries = 5) {
   for (let attempt = 1; attempt <= retries; attempt++) {
     const res = await fetch(JOBBER_URL, {
       method: 'POST',
@@ -1866,7 +2000,8 @@ async function gqlFetch(query, retries = 3) {
     // Throttled — wait and retry with aggressive backoff
     if (res.status === 429) {
       if (attempt === retries) throw new Error('Still throttled after retries. Please wait 2 minutes and try again.');
-      const waitSec = attempt * 30; // 30s, 60s, 90s
+      const retryAfter = parseInt(res.headers.get('Retry-After') || '0');
+      const waitSec = Math.min(30, retryAfter || attempt * 3); // 3s, 6s, 9s…
       setStatus('loading', `THROTTLED — RETRYING IN ${waitSec}s…`);
       await sleep(waitSec * 1000);
       continue;
@@ -1875,12 +2010,21 @@ async function gqlFetch(query, retries = 3) {
     if (!res.ok) throw new Error(`HTTP ${res.status}: ${res.statusText}`);
     const json = await res.json();
 
-    // Jobber also returns throttle errors in the errors array
+    // Jobber also returns throttle errors in the errors array (HTTP 200).
+    // The response says exactly how many points we're short and how fast the
+    // bucket refills, so wait just that long instead of a fixed 30–90 seconds.
     if (json.errors?.some(e => e.message?.toLowerCase().includes('throttl'))) {
       if (attempt === retries) throw new Error('Still throttled after retries. Please wait 2 minutes and try again.');
-      const waitSec = attempt * 30; // 30s, 60s, 90s
-      setStatus('loading', `THROTTLED — RETRYING IN ${waitSec}s…`);
-      await sleep(waitSec * 1000);
+      const c = json.extensions?.cost;
+      const t = c?.throttleStatus;
+      let waitMs = attempt * 3000;
+      if (c && t) {
+        const short = (c.requestedQueryCost ?? 0) - (t.currentlyAvailable ?? 0);
+        if (short > 0) waitMs = Math.ceil(short / (t.restoreRate || 500) * 1000) + 500;
+      }
+      waitMs = Math.min(waitMs, 30000);
+      setStatus('loading', `THROTTLED — RETRYING IN ${Math.ceil(waitMs/1000)}s…`);
+      await sleep(waitMs);
       continue;
     }
 
@@ -2304,6 +2448,467 @@ function filterStatus(s) {
   renderInvoices(allInvoices);
 }
 
+// ══════════════════════════════════════════════════════════════
+// JOB REVENUE (invoice-based, grouped by job)
+// Final invoiced amounts per job for the selected period, reflecting
+// discounts and any items added/removed on the invoice. Optional
+// fields are dropped automatically if Jobber's schema rejects them.
+// ══════════════════════════════════════════════════════════════
+const jrCache = new Map();
+let jrInvoices = [];
+let jrRows     = [];
+const JR_OPTIONAL = ['jobs','subtotal','discountAmount','depositAmount'];
+
+function jrQuery(s, e, cursor, excl) {
+  const after = cursor ? `, after: "${cursor}"` : '';
+  const amt = ['total','paymentsTotal', ...['subtotal','discountAmount','depositAmount'].filter(f => !excl.has(f))].join(' ');
+  const jobs = excl.has('jobs') ? '' : 'jobs { nodes { id jobNumber title } }';
+  return `query JobRevenue {
+    invoices(filter:{createdAt:{after:"${s}T00:00:00Z",before:"${e}T23:59:59Z"}} first:25${after}) {
+      nodes {
+        id invoiceNumber createdAt issuedDate invoiceStatus
+        client { id name }
+        amounts { ${amt} }
+        ${jobs}
+        lineItems(first: 25) { nodes { name quantity unitPrice totalPrice } }
+      }
+      totalCount
+      pageInfo { hasNextPage endCursor }
+    }
+  }`;
+}
+
+async function jrFetchPage(s, e, cursor, excl) {
+  for (let tries = 0; tries < 7; tries++) {
+    let res;
+    try {
+      res = await gqlFetch(jrQuery(s, e, cursor, excl));
+    } catch (err) {
+      // Bare HTTP 400 = schema rejected the query without naming a field: drop every optional field
+      if (/HTTP 400/.test(err.message) && excl.size < JR_OPTIONAL.length) { JR_OPTIONAL.forEach(f => excl.add(f)); continue; }
+      throw err;
+    }
+    if (res.errors) {
+      const missing = res.errors.map(x => /Field '([^']+)' doesn't exist/.exec(x.message || '')?.[1]).filter(Boolean);
+      const fixable = missing.filter(f => JR_OPTIONAL.includes(f) && !excl.has(f));
+      if (fixable.length) { fixable.forEach(f => excl.add(f)); continue; }
+      throw new Error(res.errors.map(x => x.message).join(' | '));
+    }
+    return res;
+  }
+  throw new Error('Could not build a query Jobber accepts for invoices.');
+}
+
+async function loadJobRevenue(force = false) {
+  const { start, end } = getPeriodRange(periodMode, periodOffset);
+  const key = `${periodMode}|${toISO(start)}|${toISO(end)}`;
+  const cached = jrCache.get(key);
+  if (!force && cached && Date.now() - cached.at < PERIOD_CACHE_MS) {
+    jrInvoices = cached.inv; jrExcl = cached.excl;
+    renderJobRevenue();
+    return;
+  }
+  const tbody = document.getElementById('jr-tbody');
+  tbody.innerHTML = `<tr><td colspan="9"><div class="state-msg"><span class="spinner"></span>Loading invoices…</div></td></tr>`;
+  setStatus('loading', 'FETCHING JOB REVENUE…');
+
+  try {
+    // Invoices can be created before they're issued (draft → sent) or entered late
+    // for work done earlier, so search a wider createdAt window and filter on the
+    // actual issued date afterwards.
+    const wideStart = new Date(start); wideStart.setDate(wideStart.getDate() - 45);
+    const wideEnd   = new Date(end);   wideEnd.setDate(wideEnd.getDate() + 120);
+    const today = new Date(); if (wideEnd > today) wideEnd.setTime(today.getTime());
+    const s = toISO(wideStart), e = toISO(wideEnd);
+
+    const excl = new Set();
+    let nodes = [], cursor = null, total = 0;
+    do {
+      setStatus('loading', `FETCHING JOB REVENUE… (${nodes.length}${total ? ' of ' + total : ''})`);
+      const res = await jrFetchPage(s, e, cursor, excl);
+      const data = res.data?.invoices;
+      total = data?.totalCount ?? 0;
+      nodes = nodes.concat(data?.nodes ?? []);
+      cursor = data?.pageInfo?.hasNextPage ? data.pageInfo.endCursor : null;
+      if (cursor) await sleep(throttleWait(res));
+    } while (cursor);
+
+    jrInvoices = nodes; jrExcl = excl;
+    jrCache.set(key, { inv: nodes, excl, at: Date.now() });
+    renderJobRevenue();
+    setStatus('ok', 'LIVE');
+  } catch (err) {
+    setStatus('error', 'ERROR');
+    tbody.innerHTML = `<tr><td colspan="9"><div class="state-msg" style="color:var(--danger)">⚠️ ${projEsc(err.message)}</div></td></tr>`;
+  }
+}
+let jrExcl = new Set();
+
+function jrBuildRows() {
+  const { start, end } = getPeriodRange(periodMode, periodOffset);
+  const incDraft = document.getElementById('jr-drafts')?.checked;
+  const q = (document.getElementById('jr-search')?.value ?? '').trim().toLowerCase();
+  let skippedDraft = 0;
+  const map = new Map();
+
+  jrInvoices.forEach(inv => {
+    const status  = String(inv.invoiceStatus ?? '').toLowerCase();
+    const isDraft = status === 'draft' || !inv.issuedDate;
+    if (isDraft && !incDraft) { 
+      const dd = new Date(inv.issuedDate ?? inv.createdAt);
+      if (dd >= start && dd <= end) skippedDraft++;
+      return;
+    }
+    const d = new Date(inv.issuedDate ?? inv.createdAt);
+    if (isNaN(d) || d < start || d > end) return;
+
+    const items   = inv.lineItems?.nodes ?? [];
+    const lineSum = items.reduce((s, it) => s + (it.totalPrice ?? 0), 0);
+    const a       = inv.amounts ?? {};
+    const total   = a.total ?? 0;
+    const hasSub  = a.subtotal != null;
+    const sub     = hasSub ? a.subtotal : lineSum;
+    const disc    = Math.abs(a.discountAmount ?? 0);
+    const other   = total - (sub - disc);               // tax, fees, rounding
+    const jobs    = inv.jobs?.nodes ?? [];
+    const key     = jobs.length ? jobs.map(j => j.id).sort().join('+') : 'inv:' + inv.id;
+
+    if (!map.has(key)) map.set(key, {
+      key, customer: inv.client?.name ?? '—',
+      jobNums: jobs.map(j => j.jobNumber).filter(v => v != null),
+      jobTitles: [...new Set(jobs.map(j => j.title).filter(Boolean))],
+      hasJob: jobs.length > 0, invoices: [], sub: 0, disc: 0, other: 0, total: 0, firstDate: d
+    });
+    const r = map.get(key);
+    r.invoices.push({ inv, d, items, lineSum, sub, hasSub, disc, other, total, status });
+    r.sub += sub; r.disc += disc; r.other += other; r.total += total;
+    if (d < r.firstDate) r.firstDate = d;
+  });
+
+  let rows = [...map.values()];
+  if (q) rows = rows.filter(r =>
+    r.customer.toLowerCase().includes(q) ||
+    r.jobNums.some(n => String(n).includes(q)) ||
+    r.invoices.some(i => String(i.inv.invoiceNumber).includes(q)) ||
+    r.jobTitles.some(t => t.toLowerCase().includes(q)));
+
+  const sort = document.getElementById('jr-sort')?.value ?? 'total';
+  rows.sort((a, b) =>
+    sort === 'customer' ? a.customer.localeCompare(b.customer) :
+    sort === 'date'     ? a.firstDate - b.firstDate :
+    sort === 'disc'     ? b.disc - a.disc :
+                          b.total - a.total);
+  return { rows, skippedDraft };
+}
+
+function renderJobRevenue() {
+  const tbody = document.getElementById('jr-tbody');
+  if (!tbody) return;
+  const { rows, skippedDraft } = jrBuildRows();
+  jrRows = rows;
+
+  const total = rows.reduce((s, r) => s + r.total, 0);
+  const disc  = rows.reduce((s, r) => s + r.disc, 0);
+  const linked = rows.filter(r => r.hasJob).length;
+  document.getElementById('jr-kpi-total').textContent = fmt$(total);
+  document.getElementById('jr-kpi-disc').textContent  = fmt$(disc);
+  document.getElementById('jr-kpi-jobs').textContent  = rows.length;
+  document.getElementById('jr-kpi-jobs-sub').textContent =
+    `${rows.reduce((s, r) => s + r.invoices.length, 0)} invoice${rows.length === 1 ? '' : 's'}` + (rows.length - linked ? ` · ${rows.length - linked} with no job` : '');
+  document.getElementById('jr-kpi-avg').textContent   = fmt$(rows.length ? total / rows.length : 0);
+
+  const notes = [];
+  if (jrExcl.has('jobs')) notes.push('⚠ Jobber did not return the job link for invoices, so rows are per invoice rather than per job.');
+  if (jrExcl.has('discountAmount') || jrExcl.has('subtotal')) notes.push('⚠ Jobber did not return invoice subtotal/discount fields; those columns are estimated from line items.');
+  if (skippedDraft) notes.push(`${skippedDraft} draft/unissued invoice${skippedDraft === 1 ? '' : 's'} not counted (tick “include drafts” to add).`);
+  notes.push('Counted by invoice issue date. Multiple invoices on the same job are combined into one row.');
+  document.getElementById('jr-note').innerHTML = notes.map(projEsc).join('<br>');
+
+  if (!rows.length) {
+    tbody.innerHTML = `<tr><td colspan="9"><div class="state-msg" style="padding:14px">No invoices found for this period</div></td></tr>`;
+    return;
+  }
+
+  const money = v => fmt$(v);
+  const body = rows.map((r, i) => {
+    const issued = r.invoices.map(x => x.d).sort((a, b) => a - b)[0];
+    const invNums = r.invoices.map(x => '#' + (x.inv.invoiceNumber ?? '')).join(', ');
+    const multi = r.invoices.length > 1;
+    return `<tr style="cursor:pointer" onclick="jrToggle(${i})" title="Click to see line items">
+        <td class="name-cell" style="font-weight:700"><span id="jr-arrow-${i}" style="display:inline-block;width:12px;color:var(--muted)">▸</span>${projEsc(r.customer)}</td>
+        <td style="font-family:'DM Mono',monospace;font-size:.75rem">${r.jobNums.length ? projEsc(r.jobNums.join(', ')) : '<span style="color:var(--muted)">—</span>'}</td>
+        <td style="font-size:.78rem;color:var(--muted)">${projEsc(r.jobTitles.join(' / ') || (r.hasJob ? '' : 'No job linked'))}</td>
+        <td style="font-family:'DM Mono',monospace;font-size:.72rem">${projEsc(invNums)}${multi ? ` <span style="color:var(--muted)">(${r.invoices.length})</span>` : ''}</td>
+        <td style="font-family:'DM Mono',monospace;font-size:.72rem">${fmtDate(issued.toISOString())}</td>
+        <td style="text-align:right;font-family:'DM Mono',monospace">${money(r.sub)}</td>
+        <td style="text-align:right;font-family:'DM Mono',monospace;color:${r.disc ? 'var(--danger)' : 'var(--muted)'}">${r.disc ? '−' + money(r.disc) : '—'}</td>
+        <td style="text-align:right;font-family:'DM Mono',monospace;color:var(--muted)">${Math.abs(r.other) > 0.005 ? money(r.other) : '—'}</td>
+        <td style="text-align:right;font-family:'DM Mono',monospace;color:var(--accent);font-weight:800">${money(r.total)}</td>
+      </tr>
+      <tr id="jr-detail-${i}" style="display:none"><td colspan="9" style="padding:0;background:var(--surface2,rgba(0,0,0,.03))">${jrDetailHTML(r)}</td></tr>`;
+  }).join('');
+
+  tbody.innerHTML = body + `<tr style="font-weight:800;border-top:2px solid var(--border)">
+      <td colspan="5" style="text-align:right">Total (${rows.length} job${rows.length === 1 ? '' : 's'})</td>
+      <td style="text-align:right;font-family:'DM Mono',monospace">${money(rows.reduce((s, r) => s + r.sub, 0))}</td>
+      <td style="text-align:right;font-family:'DM Mono',monospace;color:var(--danger)">${disc ? '−' + money(disc) : '—'}</td>
+      <td style="text-align:right;font-family:'DM Mono',monospace">${money(rows.reduce((s, r) => s + r.other, 0))}</td>
+      <td style="text-align:right;font-family:'DM Mono',monospace;color:var(--accent)">${money(total)}</td></tr>`;
+}
+
+function jrToggle(i) {
+  const row = document.getElementById('jr-detail-' + i);
+  const arr = document.getElementById('jr-arrow-' + i);
+  if (!row) return;
+  const open = row.style.display === 'none';
+  row.style.display = open ? 'table-row' : 'none';
+  if (arr) arr.textContent = open ? '▾' : '▸';
+}
+
+function jrDetailHTML(r) {
+  return `<div style="padding:10px 16px 14px">` + r.invoices.map(x => {
+    const mismatch = x.hasSub && x.items.length && Math.abs(x.lineSum - x.sub) > 0.005;
+    const capHit = x.items.length >= 25;
+    return `<div style="border:1px solid var(--border);border-radius:8px;margin:8px 0;overflow:hidden;background:var(--surface,#fff)">
+      <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;padding:8px 12px;font-size:.75rem">
+        <b>Invoice #${projEsc(x.inv.invoiceNumber ?? '')}</b>
+        <span style="font-family:'DM Mono',monospace;color:var(--muted)">issued ${fmtDate(x.d.toISOString())} · ${projEsc(String(x.inv.invoiceStatus ?? '').replace(/_/g, ' '))}</span>
+      </div>
+      <table style="width:100%"><thead><tr><th>Line item</th><th style="text-align:right">Qty</th><th style="text-align:right">Unit price</th><th style="text-align:right">Total</th></tr></thead><tbody>
+        ${x.items.length ? x.items.map(it => `<tr>
+          <td>${projEsc(it.name?.trim() || '(unnamed)')}</td>
+          <td style="text-align:right;font-family:'DM Mono',monospace">${it.quantity ?? '—'}</td>
+          <td style="text-align:right;font-family:'DM Mono',monospace">${it.unitPrice != null ? fmt$(it.unitPrice) : '—'}</td>
+          <td style="text-align:right;font-family:'DM Mono',monospace;${(it.totalPrice ?? 0) < 0 ? 'color:var(--danger)' : ''}">${fmt$(it.totalPrice ?? 0)}</td></tr>`).join('')
+          : `<tr><td colspan="4" style="color:var(--muted);font-size:.75rem">No line items returned</td></tr>`}
+        <tr style="border-top:2px solid var(--border)"><td colspan="3" style="text-align:right">Subtotal${x.hasSub ? '' : ' (sum of line items)'}</td><td style="text-align:right;font-family:'DM Mono',monospace">${fmt$(x.sub)}</td></tr>
+        ${x.disc ? `<tr><td colspan="3" style="text-align:right">Discount</td><td style="text-align:right;font-family:'DM Mono',monospace;color:var(--danger)">−${fmt$(x.disc)}</td></tr>` : ''}
+        ${Math.abs(x.other) > 0.005 ? `<tr><td colspan="3" style="text-align:right">Tax / other</td><td style="text-align:right;font-family:'DM Mono',monospace">${fmt$(x.other)}</td></tr>` : ''}
+        <tr style="font-weight:800"><td colspan="3" style="text-align:right">Final invoice total</td><td style="text-align:right;font-family:'DM Mono',monospace;color:var(--accent)">${fmt$(x.total)}</td></tr>
+      </tbody></table>
+      ${mismatch ? `<div style="padding:6px 12px;font-size:.72rem;background:rgba(185,137,0,.12);color:#8a6500">⚠ Line items add up to ${fmt$(x.lineSum)} but the invoice subtotal is ${fmt$(x.sub)}.</div>` : ''}
+      ${capHit ? `<div style="padding:6px 12px;font-size:.72rem;background:rgba(185,137,0,.12);color:#8a6500">⚠ 25 line items returned (the maximum fetched) — more may exist.</div>` : ''}
+    </div>`;
+  }).join('') + `</div>`;
+}
+
+function exportJobRevenueCSV(kind) {
+  if (!jrRows.length) return;
+  const esc = v => { const s = String(v ?? ''); return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
+  const lines = [];
+  if (kind === 'items') {
+    lines.push(['Customer','Job #','Job','Invoice #','Issued','Line item','Qty','Unit price','Line total'].join(','));
+    jrRows.forEach(r => r.invoices.forEach(x => {
+      const base = [r.customer, r.jobNums.join(' / '), r.jobTitles.join(' / '), x.inv.invoiceNumber, x.d.toISOString().slice(0, 10)];
+      if (!x.items.length) lines.push([...base, '', '', '', ''].map(esc).join(','));
+      x.items.forEach(it => lines.push([...base, it.name?.trim(), it.quantity, it.unitPrice, it.totalPrice].map(esc).join(',')));
+      if (x.disc) lines.push([...base, 'DISCOUNT', '', '', (-x.disc).toFixed(2)].map(esc).join(','));
+    }));
+  } else {
+    lines.push(['Customer','Job #','Job','Invoice #','Issued','Subtotal','Discount','Tax / other','Final total'].join(','));
+    jrRows.forEach(r => lines.push([
+      r.customer, r.jobNums.join(' / '), r.jobTitles.join(' / '),
+      r.invoices.map(x => x.inv.invoiceNumber).join(' / '),
+      r.firstDate.toISOString().slice(0, 10),
+      r.sub.toFixed(2), r.disc.toFixed(2), r.other.toFixed(2), r.total.toFixed(2)
+    ].map(esc).join(',')));
+  }
+  const { start } = getPeriodRange(periodMode, periodOffset);
+  const blob = new Blob([lines.join('\r\n')], { type: 'text/csv' });
+  const url  = URL.createObjectURL(blob);
+  const a = Object.assign(document.createElement('a'), { href: url, download: `job-revenue-${kind}-${toISO(start)}.csv` });
+  document.body.appendChild(a); a.click(); document.body.removeChild(a); URL.revokeObjectURL(url);
+}
+
+// ══════════════════════════════════════════════════════════════
+// YEAR OUTLOOK — actual (invoices) + upcoming (jobs), no double counting
+//  • Invoiced        : issued invoices, final amounts, by issue month
+//  • Done, unbilled  : jobs whose visits are all past and that have NO issued
+//                      invoice linked to them (placed in the month of last visit)
+//  • Scheduled       : jobs with visits today or later — job value MINUS anything
+//                      already invoiced for that job, spread over its future visit days
+// ══════════════════════════════════════════════════════════════
+let outlookYear = new Date().getFullYear();
+let outlookInv  = [];
+let outlookExcl = new Set();
+let outlookBusy = false;
+let outlookLast = null;
+
+async function ensureJobsLoaded() {
+  if (projectedLoaded && allProjectedJobs.length) return;
+  let all = [], cursor = null, total = 0;
+  do {
+    setStatus('loading', `FETCHING JOBS… (${all.length}${total ? '/' + total : ''})`);
+    const res = await gqlFetch(buildJobsQuery(cursor));
+    if (res.errors) throw new Error(res.errors.map(x => x.message).join(' | '));
+    const d = res.data?.jobs;
+    total = d?.totalCount ?? 0;
+    all = all.concat(d?.nodes ?? []);
+    cursor = d?.pageInfo?.hasNextPage ? d.pageInfo.endCursor : null;
+    if (cursor) await sleep(throttleWait(res));
+  } while (cursor);
+  allProjectedJobs = all;
+  projectedLoaded = true;
+}
+
+async function ensureYearInvoices(Y, force) {
+  const key = `outlook|${Y}`;
+  const c = jrCache.get(key);
+  if (!force && c && Date.now() - c.at < PERIOD_CACHE_MS) { outlookInv = c.inv; outlookExcl = c.excl; return; }
+  const ws = new Date(Y, 0, 1);   ws.setDate(ws.getDate() - 45);
+  const we = new Date(Y, 11, 31); we.setDate(we.getDate() + 120);
+  const now = new Date(); if (we > now) we.setTime(now.getTime());
+  const excl = new Set();
+  let nodes = [];
+  if (ws <= we) {
+    let cursor = null, total = 0;
+    do {
+      setStatus('loading', `FETCHING INVOICES… (${nodes.length}${total ? ' of ' + total : ''})`);
+      const res = await jrFetchPage(toISO(ws), toISO(we), cursor, excl);
+      const d = res.data?.invoices;
+      total = d?.totalCount ?? 0;
+      nodes = nodes.concat(d?.nodes ?? []);
+      cursor = d?.pageInfo?.hasNextPage ? d.pageInfo.endCursor : null;
+      if (cursor) await sleep(throttleWait(res));
+    } while (cursor);
+  }
+  outlookInv = nodes; outlookExcl = excl;
+  jrCache.set(key, { inv: nodes, excl, at: Date.now() });
+}
+
+async function loadOutlook(force = false) {
+  if (outlookBusy) return;
+  outlookBusy = true;
+  document.getElementById('ol-year').textContent = outlookYear;
+  const box = document.getElementById('ol-body');
+  box.innerHTML = `<div class="state-msg"><span class="spinner"></span>Loading jobs and invoices…</div>`;
+  try {
+    await ensureJobsLoaded();
+    await ensureYearInvoices(outlookYear, force);
+    renderOutlook();
+    setStatus('ok', 'LIVE');
+  } catch (err) {
+    setStatus('error', 'ERROR');
+    box.innerHTML = `<div class="state-msg" style="color:var(--danger)">⚠️ ${projEsc(err.message)}</div>`;
+  } finally {
+    outlookBusy = false;
+  }
+}
+function outlookShift(d) { outlookYear += d; loadOutlook(); }
+
+function outlookCalc() {
+  const Y = outlookYear;
+  const now = new Date();
+  const todayStart = new Date(now); todayStart.setHours(0, 0, 0, 0);
+  const linkOK = !outlookExcl.has('jobs');
+  const invM = Array(12).fill(0), unbM = Array(12).fill(0), schM = Array(12).fill(0);
+
+  // 1) Actual: issued invoices (drafts excluded), plus how much has been billed per job
+  const invoicedByJob = new Map();
+  outlookInv.forEach(inv => {
+    const draft = String(inv.invoiceStatus ?? '').toLowerCase() === 'draft' || !inv.issuedDate;
+    if (draft) return;
+    const d = new Date(inv.issuedDate);
+    if (isNaN(d) || d > now) return;
+    const total = inv.amounts?.total ?? 0;
+    if (d.getFullYear() === Y) invM[d.getMonth()] += total;
+    const jobs = inv.jobs?.nodes ?? [];
+    jobs.forEach(j => invoicedByJob.set(j.id, (invoicedByJob.get(j.id) ?? 0) + total / jobs.length));
+  });
+
+  // 2) Jobs: scheduled-ahead and done-but-unbilled
+  const unbilled = [], scheduled = [];
+  let cappedVisits = 0, noPrice = 0;
+  allProjectedJobs.forEach(job => {
+    if (String(job.jobStatus ?? '').toLowerCase() === 'archived') return;
+    const days = projJobDays(job).sort((a, b) => a - b);
+    if (!days.length) return;
+    const rev = job.jobCosting?.totalRevenue ?? 0;
+    const future = days.filter(d => d >= todayStart);
+    if (future.length && rev <= 0) { noPrice++; return; }
+    if (rev <= 0) return;
+    const invoiced = linkOK ? (invoicedByJob.get(job.id) ?? 0) : 0;
+
+    if (future.length) {
+      const remaining = Math.max(0, rev - invoiced);
+      if (remaining < 0.5) return;
+      const per = remaining / future.length;
+      let inYear = 0;
+      future.forEach(d => { if (d.getFullYear() === Y) { schM[d.getMonth()] += per; inYear += per; } });
+      if (inYear > 0) {
+        if ((job.visits?.nodes?.length ?? 0) >= 5) cappedVisits++;
+        scheduled.push({ job, rev, invoiced, remaining, inYear, next: future[0], futureDays: future.length });
+      }
+    } else if (linkOK && invoiced === 0) {
+      const last = days[days.length - 1];
+      if (last.getFullYear() === Y) { unbM[last.getMonth()] += rev; unbilled.push({ job, value: rev, last }); }
+    }
+  });
+  unbilled.sort((a, b) => b.value - a.value);
+  scheduled.sort((a, b) => a.next - b.next);
+  return { invM, unbM, schM, unbilled, scheduled, linkOK, cappedVisits, noPrice };
+}
+
+function renderOutlook() {
+  const r = outlookCalc();
+  outlookLast = r;
+  const sum = a => a.reduce((s, v) => s + v, 0);
+  const inv = sum(r.invM), unb = sum(r.unbM), sch = sum(r.schM), tot = inv + unb + sch;
+  document.getElementById('ol-year').textContent = outlookYear;
+  document.getElementById('ol-kpi-inv').textContent = fmt$(inv);
+  document.getElementById('ol-kpi-unb').textContent = r.linkOK ? fmt$(unb) : 'n/a';
+  document.getElementById('ol-kpi-unb-sub').textContent = r.linkOK ? `${r.unbilled.length} job${r.unbilled.length === 1 ? '' : 's'} to invoice` : 'needs invoice→job link';
+  document.getElementById('ol-kpi-sch').textContent = fmt$(sch);
+  document.getElementById('ol-kpi-sch-sub').textContent = `${r.scheduled.length} job${r.scheduled.length === 1 ? '' : 's'} · value not yet invoiced`;
+  document.getElementById('ol-kpi-tot').textContent = fmt$(tot);
+
+  const notes = [];
+  if (!r.linkOK) notes.push('⚠ Jobber did not return which job each invoice belongs to. “Done, not invoiced” is switched off, and partly-invoiced jobs may be double counted in Scheduled.');
+  if (r.cappedVisits) notes.push(`⚠ ${r.cappedVisits} scheduled job${r.cappedVisits === 1 ? '' : 's'} returned the maximum 5 visits — recurring work beyond those visits is not included, so recurring contracts are likely understated.`);
+  if (r.noPrice) notes.push(`${r.noPrice} upcoming job${r.noPrice === 1 ? ' has' : 's have'} no price in Jobber and ${r.noPrice === 1 ? 'is' : 'are'} not counted.`);
+  notes.push('Drafts are treated as not yet invoiced. Job values are before tax; invoice totals include any tax.');
+  document.getElementById('ol-notes').innerHTML = notes.map(projEsc).join('<br>');
+
+  const MONTHS = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+  const maxM = Math.max(1, ...MONTHS.map((_, i) => r.invM[i] + r.unbM[i] + r.schM[i]));
+  const nowM = (new Date().getFullYear() === outlookYear) ? new Date().getMonth() : -1;
+  const seg = (v, c) => v > 0 ? `<div title="${fmt$(v)}" style="width:${(v / maxM * 100).toFixed(2)}%;background:${c};height:100%"></div>` : '';
+  const dash = v => v > 0.005 ? fmt$(v) : '<span style="color:var(--muted)">—</span>';
+  const monthRows = MONTHS.map((m, i) => {
+    const t = r.invM[i] + r.unbM[i] + r.schM[i];
+    return `<tr style="${i === nowM ? 'background:var(--accent-light)' : ''}">
+      <td style="font-weight:700;white-space:nowrap">${m}${i === nowM ? ' <span style="font-size:.6rem;color:var(--muted)">now</span>' : ''}</td>
+      <td style="width:34%"><div style="display:flex;height:14px;border-radius:3px;overflow:hidden;background:rgba(0,0,0,.05)">${seg(r.invM[i], 'var(--accent)')}${seg(r.unbM[i], '#B98900')}${seg(r.schM[i], '#0070C0')}</div></td>
+      <td style="text-align:right;font-family:'DM Mono',monospace">${dash(r.invM[i])}</td>
+      <td style="text-align:right;font-family:'DM Mono',monospace">${dash(r.unbM[i])}</td>
+      <td style="text-align:right;font-family:'DM Mono',monospace">${dash(r.schM[i])}</td>
+      <td style="text-align:right;font-family:'DM Mono',monospace;font-weight:800">${dash(t)}</td></tr>`;
+  }).join('');
+
+  const jobCell = j => `${projEsc(j.client?.name ?? '—')}`;
+  const unbHTML = r.linkOK && r.unbilled.length ? `
+    <div style="font-weight:800;margin:18px 0 6px;color:#8a6500">Done, not yet invoiced — ready to bill</div>
+    <div class="table-wrap"><table><thead><tr><th>Customer</th><th>Job #</th><th>Job</th><th>Last visit</th><th style="text-align:right">Job value</th></tr></thead><tbody>
+      ${r.unbilled.map(x => `<tr><td class="name-cell">${jobCell(x.job)}</td><td style="font-family:'DM Mono',monospace">${projEsc(x.job.jobNumber ?? '')}</td><td style="color:var(--muted);font-size:.78rem">${projEsc(x.job.title ?? '')}</td><td style="font-family:'DM Mono',monospace;font-size:.72rem">${fmtDate(x.last.toISOString())}</td><td style="text-align:right;font-family:'DM Mono',monospace;font-weight:700">${fmt$(x.value)}</td></tr>`).join('')}
+    </tbody></table></div>` : '';
+  const schHTML = r.scheduled.length ? `
+    <div style="font-weight:800;margin:18px 0 6px;color:#0070C0">Scheduled ahead (counted at job value less anything already invoiced)</div>
+    <div class="table-wrap"><table><thead><tr><th>Customer</th><th>Job #</th><th>Job</th><th>Next visit</th><th style="text-align:right">Job value</th><th style="text-align:right">Already invoiced</th><th style="text-align:right">Counted in ${outlookYear}</th></tr></thead><tbody>
+      ${r.scheduled.map(x => `<tr><td class="name-cell">${jobCell(x.job)}</td><td style="font-family:'DM Mono',monospace">${projEsc(x.job.jobNumber ?? '')}</td><td style="color:var(--muted);font-size:.78rem">${projEsc(x.job.title ?? '')}</td><td style="font-family:'DM Mono',monospace;font-size:.72rem">${fmtDate(x.next.toISOString())}</td><td style="text-align:right;font-family:'DM Mono',monospace">${fmt$(x.rev)}</td><td style="text-align:right;font-family:'DM Mono',monospace;color:var(--muted)">${x.invoiced ? fmt$(x.invoiced) : '—'}</td><td style="text-align:right;font-family:'DM Mono',monospace;font-weight:700;color:#0070C0">${fmt$(x.inYear)}</td></tr>`).join('')}
+    </tbody></table></div>` : '';
+
+  document.getElementById('ol-body').innerHTML = `
+    <div class="table-wrap"><table>
+      <thead><tr><th>Month</th><th></th><th style="text-align:right">Invoiced</th><th style="text-align:right">Done, not invoiced</th><th style="text-align:right">Scheduled</th><th style="text-align:right">Total</th></tr></thead>
+      <tbody>${monthRows}
+        <tr style="font-weight:800;border-top:2px solid var(--border)"><td>${outlookYear}</td><td></td>
+          <td style="text-align:right;font-family:'DM Mono',monospace;color:var(--accent)">${fmt$(inv)}</td>
+          <td style="text-align:right;font-family:'DM Mono',monospace;color:#8a6500">${fmt$(unb)}</td>
+          <td style="text-align:right;font-family:'DM Mono',monospace;color:#0070C0">${fmt$(sch)}</td>
+          <td style="text-align:right;font-family:'DM Mono',monospace">${fmt$(tot)}</td></tr>
+      </tbody></table></div>${unbHTML}${schHTML}`;
+}
+
 // ── Projected: Query ─────────────────────────────────────────
 function buildJobsQuery(cursor) {
   const after = cursor ? `, after: "${cursor}"` : '';
@@ -2337,8 +2942,6 @@ async function fetchProjected() {
   const { start, end } = getPeriodRange(periodMode, periodOffset);
 
   try {
-    await sleep(1500); // let bucket restore before firing 3rd query
-
     let allJobs = [];
     let cursor = null;
     let page = 1;
@@ -2356,8 +2959,8 @@ async function fetchProjected() {
       const pageInfo = data?.pageInfo;
       if (pageInfo?.hasNextPage) {
         cursor = pageInfo.endCursor;
-        // Respect rate limits between pages
-        await sleep(1200);
+        // Only pause if Jobber's cost info says the bucket is low
+        await sleep(throttleWait(res));
         page++;
       } else {
         cursor = null;
@@ -2506,6 +3109,7 @@ function renderProjected(start, end) {
   const maxClientRev  = sortedClients[0]?.[1] ?? 1;
   // Cache jobs for drill-down
   projPeriodJobs = periodJobs;
+  projRange = { start, end };
   projDrilldownKey = null;
   projDrilldownType = null;
   const dd = document.getElementById('proj-drilldown');
@@ -2631,6 +3235,136 @@ function renderProjServices(jobs, nextVisit) {
 }
 
 // ── Projected Drill-down (service or client) ──────────────────
+// ── Helpers for the customer reconciliation breakdown ─────────
+const projEsc = s => String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+
+// Every calendar day a job's visits span — IDENTICAL logic to buildDailyEntries()
+// in renderProjected, so the numbers here tie back to the chart/bar totals.
+function projJobDays(job) {
+  const days = [];
+  (job.visits?.nodes ?? []).forEach(v => {
+    const vS = new Date(v.startAt); vS.setHours(0,0,0,0);
+    const vE = v.endAt ? new Date(v.endAt) : new Date(vS);
+    vE.setHours(0,0,0,0);
+    const d = new Date(vS);
+    while (d <= vE) { days.push(new Date(d)); d.setDate(d.getDate() + 1); }
+  });
+  return days;
+}
+
+// ── Customer breakdown: every job, every line item, and how the
+//    period total was computed (so it can be checked against Jobber) ──
+function renderProjClientBreakdown(key, color, dd) {
+  const range = projRange;
+  if (!range) return;
+  const { start, end } = range;
+  const fmtD = d => d.toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric'});
+
+  const rows = [];
+  allProjectedJobs.forEach(job => {
+    if ((job.client?.name ?? 'Unknown') !== key) return;
+    const allDays = projJobDays(job);
+    if (!allDays.length) return;
+    const inDays = allDays.filter(d => d >= start && d <= end).length;
+    if (!inDays) return;
+    const revenue = job.jobCosting?.totalRevenue ?? 0;
+    const counted = revenue * inDays / allDays.length;
+    const items   = job.lineItems?.nodes ?? [];
+    const itemSum = items.reduce((s,it) => s + (it.totalPrice ?? 0), 0);
+    const visits  = (job.visits?.nodes ?? []).map(v => new Date(v.startAt)).filter(d => !isNaN(d)).sort((a,b)=>a-b);
+    rows.push({ job, allDays: allDays.length, inDays, revenue, counted, items, itemSum, visits });
+  });
+  rows.sort((a,b) => (a.visits[0] ?? 0) - (b.visits[0] ?? 0));
+
+  const totalCounted = rows.reduce((s,r) => s + r.counted, 0);
+  const totalFull    = rows.reduce((s,r) => s + r.revenue, 0);
+  const periodLabel  = `${fmtD(start)} – ${fmtD(end)}`;
+
+  const jobBlocks = rows.map(r => {
+    const j = r.job;
+    const diff = r.revenue - r.itemSum;
+    const mismatch = r.items.length > 0 && Math.abs(diff) > 0.005;
+    const visitCapHit = (j.visits?.nodes?.length ?? 0) >= 5;
+    const itemCapHit  = r.items.length >= 25;
+    const partial     = r.inDays !== r.allDays;
+    const warnings = [];
+    if (visitCapHit) warnings.push('5 visits returned (the maximum fetched) — this job may have more visits, which changes the daily split.');
+    if (itemCapHit)  warnings.push('25 line items returned (the maximum fetched) — some items may be missing from this list.');
+    if (mismatch)    warnings.push(`Line items add up to ${fmt$(r.itemSum)} but the job total reported by Jobber is ${fmt$(r.revenue)} (difference ${fmt$(diff)}). Check for discounts, taxes, deposits, or extra charges on this job in Jobber.`);
+    if (!r.items.length) warnings.push('No line items returned for this job; the dashboard is using the job total only.');
+
+    return `
+      <div style="border:1px solid var(--border);border-radius:8px;margin:12px 0;overflow:hidden">
+        <div style="display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:10px 12px;background:var(--surface2,rgba(0,0,0,.03))">
+          <div>
+            <div style="font-weight:700">${projEsc(j.title ?? '—')}
+              <span style="font-family:'DM Mono',monospace;font-size:.7rem;color:var(--muted);margin-left:6px">Job #${projEsc(j.jobNumber ?? '')}</span>
+              <span style="font-size:.65rem;color:var(--muted);margin-left:6px">${projEsc((j.jobStatus ?? '').replace('_',' '))}</span>
+            </div>
+            <div style="font-size:.68rem;font-family:'DM Mono',monospace;color:var(--muted);margin-top:3px">
+              Visits: ${r.visits.length ? r.visits.map(fmtD).join(' · ') : '—'}
+            </div>
+          </div>
+          <div style="text-align:right;font-family:'DM Mono',monospace">
+            <div style="font-size:.7rem;color:var(--muted)">Counted in this period</div>
+            <div style="font-weight:800;color:var(--accent);font-size:1rem">${fmt$(r.counted)}</div>
+          </div>
+        </div>
+        <table style="width:100%">
+          <thead><tr>
+            <th>Line item</th>
+            <th style="text-align:right">Qty</th>
+            <th style="text-align:right">Unit price</th>
+            <th style="text-align:right">Total</th>
+          </tr></thead>
+          <tbody>
+            ${r.items.length ? r.items.map(it => `<tr>
+              <td>${projEsc(it.name?.trim() || '(unnamed)')}</td>
+              <td style="text-align:right;font-family:'DM Mono',monospace">${it.quantity ?? '—'}</td>
+              <td style="text-align:right;font-family:'DM Mono',monospace">${it.unitPrice != null ? fmt$(it.unitPrice) : '—'}</td>
+              <td style="text-align:right;font-family:'DM Mono',monospace">${fmt$(it.totalPrice ?? 0)}</td>
+            </tr>`).join('') : `<tr><td colspan="4" style="color:var(--muted);font-size:.75rem">No line items returned</td></tr>`}
+            <tr style="font-weight:700;border-top:2px solid var(--border)">
+              <td colspan="3" style="text-align:right">Line items subtotal</td>
+              <td style="text-align:right;font-family:'DM Mono',monospace">${fmt$(r.itemSum)}</td>
+            </tr>
+            <tr style="font-weight:700">
+              <td colspan="3" style="text-align:right">Job total (Jobber jobCosting.totalRevenue)</td>
+              <td style="text-align:right;font-family:'DM Mono',monospace">${fmt$(r.revenue)}</td>
+            </tr>
+          </tbody>
+        </table>
+        <div style="padding:8px 12px;font-size:.7rem;color:var(--muted);font-family:'DM Mono',monospace;border-top:1px solid var(--border)">
+          ${partial
+            ? `Revenue is spread evenly over ${r.allDays} scheduled visit-day${r.allDays!==1?'s':''}; <b>${r.inDays}</b> fall in this period → ${fmt$(r.revenue)} × ${r.inDays}/${r.allDays} = <b>${fmt$(r.counted)}</b>`
+            : `All ${r.allDays} scheduled visit-day${r.allDays!==1?'s':''} fall in this period → full ${fmt$(r.revenue)} counted`}
+        </div>
+        ${warnings.length ? `<div style="padding:8px 12px;font-size:.72rem;background:rgba(185,137,0,.12);color:#8a6500;border-top:1px solid var(--border)">
+          ${warnings.map(w => `⚠ ${projEsc(w)}`).join('<br>')}</div>` : ''}
+      </div>`;
+  }).join('');
+
+  dd.style.display = 'block';
+  dd.innerHTML = `
+    <div class="drilldown-card">
+      <div class="drilldown-header">
+        <div>
+          <div class="drilldown-title" style="color:${color}">👤 ${projEsc(key)}</div>
+          <div style="font-size:.68rem;font-family:'DM Mono',monospace;color:var(--muted);margin-top:3px">
+            ${periodLabel} · ${rows.length} job${rows.length!==1?'s':''} · <b>${fmt$(totalCounted)}</b> counted in period
+            ${Math.abs(totalFull - totalCounted) > 0.005 ? ` (full value of these jobs: ${fmt$(totalFull)})` : ''}
+          </div>
+        </div>
+        <button class="drilldown-close" onclick="projDrilldownKey=null;projDrilldownType=null;document.getElementById('proj-drilldown').style.display='none'">✕ Close</button>
+      </div>
+      ${rows.length ? jobBlocks : `<div class="state-msg" style="padding:12px">No scheduled visits for this customer in this period</div>`}
+      ${rows.length ? `<div style="display:flex;justify-content:space-between;padding:10px 4px;font-weight:800;border-top:2px solid var(--border);font-family:'DM Mono',monospace">
+        <span>Total counted for ${projEsc(key)}</span><span style="color:var(--accent)">${fmt$(totalCounted)}</span></div>` : ''}
+    </div>`;
+
+  setTimeout(() => dd.scrollIntoView({behavior:'smooth',block:'nearest'}), 60);
+}
+
 // ── Helper: format a job's property address into one line ────
 function fmtJobAddress(job) {
   const a = job.property?.address;
@@ -2774,7 +3508,12 @@ function showProjDrilldown(type, key, color) {
     return;
   }
 
-  // ── CLIENT drill-down (unchanged behaviour) ────────────────
+  // ── CLIENT drill-down: full reconciliation breakdown ───────
+  if (type === 'client') {
+    renderProjClientBreakdown(key, color, dd);
+    return;
+  }
+
   matchedJobs = matchedJobs.sort((a,b) => {
     const da = nv(a), db = nv(b);
     if (!da && !db) return 0; if (!da) return 1; if (!db) return -1;
@@ -2890,7 +3629,9 @@ function renderProjTable(jobs, nextVisit, jobValue) {
           const val = jobValue(j);
           return `<tr>
             <td><code style="color:var(--accent2)">#${j.jobNumber ?? '—'}</code></td>
-            <td class="name-cell">${j.client?.name ?? '—'}</td>
+            <td class="name-cell" style="cursor:pointer;color:var(--accent2);text-decoration:underline;text-underline-offset:2px"
+                title="Click to see how this customer's projected total is calculated"
+                onclick="showProjDrilldown('client','${(j.client?.name ?? 'Unknown').replace(/'/g,"\\'")}','#0070C0')">${j.client?.name ?? '—'}</td>
             <td style="color:var(--text)">${j.title ?? '—'}</td>
             <td><span class="badge ${cls}">${st.replace('_',' ')}</span></td>
             <td>${nv ? fmtDate(nv.toISOString()) : '<span style="color:var(--muted)">Not scheduled</span>'}</td>
@@ -4743,7 +5484,6 @@ async function fetchYOYData() {
   const e = `${prevYr}-12-31`;
 
   try {
-    await sleep(2000);
     let nodes=[], cursor=null, total=0;
     do {
       setStatus('loading','FETCHING YOY DATA…');
